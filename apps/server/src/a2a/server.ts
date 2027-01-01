@@ -217,7 +217,8 @@ export function a2aHandlers(
   ): A2ARequestHandler {
     const owned = async (id: string) => {
       const run = await app.engine.store.get(id)
-      if (!run || !owns(run, spec.id, caller)) throw new TaskNotFoundError(`Task '${id}' was not found`)
+      if (!run || !owns(run, spec.id, caller) || !(await app.projects.readable([run], caller.actor)).length)
+        throw new TaskNotFoundError(`Task '${id}' was not found`)
       return run
     }
 
@@ -580,7 +581,8 @@ export function a2aHandlers(
       async listTasks(params: ListTasksRequest): Promise<ListTasksResponse> {
         const size = Math.min(Math.max(params.pageSize ?? PAGE_SIZE, 1), MAX_PAGE_SIZE)
         const after = params.statusTimestampAfter
-        const all = (await app.engine.store.listByUser(caller.actor.id)).filter(
+        const readable = await app.projects.readable(await app.engine.store.listByUser(caller.actor.id), caller.actor)
+        const all = readable.filter(
           (run) => owns(run, spec.id, caller) && (!params.contextId || (run.sessionID ?? run.id) === params.contextId),
         )
         const tasks = (await Promise.all(all.map((run) => task(run, false)))).filter(

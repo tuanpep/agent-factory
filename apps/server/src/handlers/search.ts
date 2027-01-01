@@ -20,7 +20,12 @@ export function searchHandlers(app: Builder.Info, artifacts: Artifacts.Service) 
     const scope = app.workspaces.agentScope(actor, parsed.data.workspaceID)
     const runIDs = await reachableRuns(app, actor, parsed.data.workspaceID)
     const [sessions, files] = await Promise.all([
-      app.engine.listSessions({ ...(term ? { q: term } : {}), limit, offset: 0 }, admin ? undefined : actor.id, scope),
+      app.engine.listSessions(
+        { ...(term ? { q: term } : {}), limit, offset: 0 },
+        admin ? undefined : actor.id,
+        scope,
+        app.projects.hiddenSessions(actor),
+      ),
       artifacts.search({
         q: term,
         limit,
@@ -47,10 +52,11 @@ export function searchHandlers(app: Builder.Info, artifacts: Artifacts.Service) 
       .slice(0, limit)
     const runs = await app.engine.store.getRuns([...new Set(files.items.map((hit) => hit.runID))])
     const scopedFiles = app.workspaces.scoped("run", files.items, (hit) => hit.runID, actor, parsed.data.workspaceID)
+    await app.projects.index(runs.values())
     const visibleFiles = scopedFiles.filter((hit) => {
       if (admin) return true
       const run = runs.get(hit.runID)
-      return run !== undefined && Access.canManage(run.userID ?? null, actor)
+      return run !== undefined && app.workspaces.mayReadRun(run, actor)
     })
     return Http.json({
       conversations: app.workspaces.scoped(

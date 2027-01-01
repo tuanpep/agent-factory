@@ -12,6 +12,7 @@ import { PostgresAgentRecordStore } from "@xone/builder/agent-record-store/postg
 import { PostgresExternalAgentStore } from "@xone/builder/external-agent-store/postgres"
 import { PostgresAgentTestStore } from "@xone/builder/agent-test-store/postgres"
 import { PostgresAutonomyStore } from "@xone/builder/autonomy-store/postgres"
+import { PostgresProjectStore } from "@xone/builder/project-store/postgres"
 import { PostgresTestSpendStore } from "@xone/builder/test-spend-store/postgres"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
@@ -79,6 +80,7 @@ const adapters = [
   PostgresPushStore,
   PostgresRunFactStore,
   PostgresAutonomyStore,
+  PostgresProjectStore,
   PostgresTestSpendStore,
   PostgresDirectoryStore,
   PostgresAuditStreamStore,
@@ -118,6 +120,7 @@ const [
   pushAdapter,
   runFactAdapter,
   autonomyAdapter,
+  projectAdapter,
   testSpendAdapter,
   directoryAdapter,
   auditStreamAdapter,
@@ -149,6 +152,7 @@ const workspaceStore = workspaceAdapter.connect(sql)
 const pushStore = pushAdapter.connect(sql)
 const runFacts = runFactAdapter.connect(sql)
 const autonomy = autonomyAdapter.connect(sql)
+const projects = projectAdapter.connect(sql)
 const testSpend = testSpendAdapter.connect(sql)
 const directoryStore = directoryAdapter.connect(sql)
 const auditStream = auditStreamAdapter.connect(sql)
@@ -180,6 +184,7 @@ const application = await Server.compose(config, {
   agentRecords,
   externalAgents: externalAgentAdapter.connect(sql),
   autonomy,
+  projects,
   testSpend,
   agentGrants,
   accessRequests,

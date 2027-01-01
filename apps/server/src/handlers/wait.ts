@@ -37,10 +37,20 @@ export async function reachableWait(app: Builder.Info, waitID: string, actor: Au
 }
 
 /** Leaves out the requests of someone else's personal agent, which even an admin may not answer or read. */
-async function shared<T extends { runID: string }>(app: Builder.Info, actor: Auth.Actor, waits: T[]) {
-  if (!app.personalAgents.any() || !waits.length) return waits
+async function shared<T extends { runID: string; role?: unknown }>(app: Builder.Info, actor: Auth.Actor, waits: T[]) {
+  if ((!app.personalAgents.any() && !app.projects.any()) || !waits.length) return waits
   const runs = await app.engine.store.getRuns([...new Set(waits.map((wait) => wait.runID))])
-  return waits.filter((wait) => !app.personalAgents.hidden(runs.get(wait.runID)?.agentID ?? "", actor.id))
+  await app.projects.index(runs.values())
+  return waits.filter((wait) => {
+    const run = runs.get(wait.runID)
+    // A request put to a role is answered by whoever holds it, in a project or not.
+    const outside =
+      !!run &&
+      wait.role === undefined &&
+      !Access.isAdmin(actor) &&
+      app.projects.runStanding(run, actor.id)?.member === false
+    return !outside && !app.personalAgents.hidden(run?.agentID ?? "", actor.id)
+  })
 }
 
 export function waitHandlers(app: Builder.Info) {

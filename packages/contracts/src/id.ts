@@ -56,6 +56,7 @@ export const prefixes = {
   oauthRequest: "oar",
   authToken: "atk",
   workspace: "wsp",
+  project: "prj",
   team: "tem",
   agentGrant: "agr",
   workspaceInvite: "win",
@@ -111,6 +112,7 @@ export const OAuthClient = schema(prefixes.oauthClient)
 export const OAuthRequest = schema(prefixes.oauthRequest)
 export const AuthToken = schema(prefixes.authToken)
 export const Workspace = schema(prefixes.workspace)
+export const Project = schema(prefixes.project)
 export const Team = schema(prefixes.team)
 export const AgentGrant = schema(prefixes.agentGrant)
 export const WorkspaceInvite = schema(prefixes.workspaceInvite)

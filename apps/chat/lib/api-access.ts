@@ -17,6 +17,7 @@ const {
   secret,
   memory,
   approval,
+  project,
 } = Api.routes;
 
 /** Every call Chat makes. Building agents, the registry and the ceiling are Studio's, so they are not forwarded. */
@@ -71,6 +72,15 @@ const allowed = [
   run.exampleDraft,
   run.shareExample,
   search.query,
+  project.list,
+  project.create,
+  project.get,
+  project.close,
+  project.addMember,
+  project.removeMember,
+  project.conversations,
+  project.startConversation,
+  project.files,
   session.list,
   session.create,
   session.get,

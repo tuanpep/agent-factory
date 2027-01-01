@@ -29,10 +29,24 @@ const SigningSecret = z.string().min(32).max(200)
 export const Approvals = z.enum(["link", "actions"])
 export type Approvals = z.infer<typeof Approvals>
 
+/**
+ * Where a binding's messages end up. `slack` and `teams` are reached through a relay, so the platform is a processing
+ * location of its own: an admin approves its host before the connection carries anything.
+ */
+export const Platform = z.enum(["custom", "slack", "teams"])
+export type Platform = z.infer<typeof Platform>
+
+export const PLATFORM_URLS: Record<Platform, string | undefined> = {
+  custom: undefined,
+  slack: "https://slack.com",
+  teams: "https://smba.trafficmanager.net",
+}
+
 export const BindingInput = z.object({
   name: z.string().trim().min(1).max(100),
   agentID: Id.Agent,
   workspaceID: ExternalID,
+  platform: Platform.default("custom"),
   /** Messages are posted here; a delivery is looked up at `<outboundURL>/<key>`. */
   outboundURL: z.url({ protocol: /^https?$/ }).refine((value) => {
     const url = new URL(value)
@@ -51,6 +65,8 @@ export const Binding = z.object({
   name: z.string(),
   agentID: Id.Agent,
   workspaceID: z.string(),
+  /** Absent on bindings made before platforms were named, which are `custom`. */
+  platform: Platform.optional(),
   outboundURL: z.string(),
   approvals: Approvals,
   createdBy: Id.User,

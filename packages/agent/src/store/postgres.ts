@@ -607,8 +607,10 @@ export function connect(sql: SQL): Store.Store {
       const scopeIDs = JSON.stringify(query.scope?.agentIDs ?? [])
       const unscoped = query.scope === undefined
       const exclude = query.scope?.exclude ?? false
+      const excludedIDs = JSON.stringify(query.excludeIDs ?? [])
       const owned = () => sql`( ${owner}::text IS NULL OR user_id = ${owner} )
-        AND ( ${unscoped} OR (agent_id IN (SELECT jsonb_array_elements_text(${scopeIDs}::text::jsonb))) <> ${exclude} )`
+        AND ( ${unscoped} OR (agent_id IN (SELECT jsonb_array_elements_text(${scopeIDs}::text::jsonb))) <> ${exclude} )
+        AND id NOT IN (SELECT jsonb_array_elements_text(${excludedIDs}::text::jsonb))`
       const where = () => sql`( ${archived}::boolean IS NULL OR archived = ${archived ?? false} )
         AND ( ${!term} OR strpos(lower(title), ${term}) > 0 OR strpos(lower(agent), ${term}) > 0 )
         AND ( ${!hasAgents} OR agent_id IN (SELECT jsonb_array_elements_text(${agentIDs}::text::jsonb)) )

@@ -212,10 +212,12 @@ const DECISIONS = {
     channel: "list",
     review: "queue",
     portfolio: "get",
+    project: "list get close addMember removeMember conversations files",
     mcp: "post stream remove",
   },
   /** Takes the agent in the body: refused by the same rights, checked in the tests above and below. */
   body: {
+    project: "create update startConversation",
     agent: "create createDraft import suggest",
     run: "create",
     session: "create",

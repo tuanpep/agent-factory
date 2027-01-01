@@ -11,6 +11,13 @@ import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
 
 export function scoreHandlers(app: Builder.Info) {
+  /** The runs among these that are the caller's own, less those of project conversations they have left. */
+  const mine = async (ids: string[], actor: Auth.Actor) => {
+    const found = [...(await app.engine.store.getRuns([...new Set(ids)])).values()]
+    const own = found.filter((run) => Access.canManage(run.userID ?? null, actor))
+    return new Set((await app.projects.readable(own, actor)).map((run) => run.id))
+  }
+
   return (
     new Hono()
       .get(Api.routes.agent.scores.path, async (c) => {
@@ -19,11 +26,13 @@ export function scoreHandlers(app: Builder.Info) {
         const scores = await app.scores.listByAgent(agentID)
         const actor = Middleware.actorOf(c)
         if (Access.isAdmin(actor)) return Http.json(scores)
-        const runs = await app.engine.store.getRuns([...new Set(scores.map((score) => score.runID))])
+        const runs = await mine(
+          scores.map((score) => score.runID),
+          actor,
+        )
         return Http.json(
           scores.filter((score) => {
-            const run = runs.get(score.runID)
-            return run !== undefined && Access.canManage(run.userID ?? null, actor)
+            return runs.has(score.runID)
           }),
         )
       })
@@ -42,11 +51,13 @@ export function scoreHandlers(app: Builder.Info) {
         const labels = await app.scores.labelsByAgent(agentID)
         const actor = Middleware.actorOf(c)
         if (Access.isAdmin(actor)) return Http.json(labels)
-        const runs = await app.engine.store.getRuns([...new Set(labels.map((label) => label.runID))])
+        const runs = await mine(
+          labels.map((label) => label.runID),
+          actor,
+        )
         return Http.json(
           labels.filter((label) => {
-            const run = runs.get(label.runID)
-            return run !== undefined && Access.canManage(run.userID ?? null, actor)
+            return runs.has(label.runID)
           }),
         )
       })
@@ -67,12 +78,14 @@ export function scoreHandlers(app: Builder.Info) {
         const actor = Middleware.actorOf(c)
         const records = await app.evaluations.listByAgent(agentID)
         if (Access.isAdmin(actor)) return Http.json(Sampling.report(records))
-        const runs = await app.engine.store.getRuns([...new Set(records.map((record) => record.runID))])
+        const runs = await mine(
+          records.map((record) => record.runID),
+          actor,
+        )
         return Http.json(
           Sampling.report(
             records.filter((record) => {
-              const run = runs.get(record.runID)
-              return run !== undefined && Access.canManage(run.userID ?? null, actor)
+              return runs.has(record.runID)
             }),
           ),
         )

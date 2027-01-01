@@ -265,6 +265,13 @@ export function ConversationHistory({
           <NavLink
             component="a"
             className={classes["nav-item"]}
+            href="/projects"
+            label={t("projects")}
+            leftSection={<IconLibrary size={18} aria-hidden />}
+          />
+          <NavLink
+            component="a"
+            className={classes["nav-item"]}
             href="/inbox"
             label={
               waiting > 0 ? t("inboxCount", { count: waiting }) : t("inbox")

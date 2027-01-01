@@ -37,10 +37,11 @@ export function artifactHandlers(
       if (result instanceof Response) return result
       const hitRunIDs = [...new Set(result.items.map((hit) => hit.runID))]
       const runs = await app.engine.store.getRuns(hitRunIDs)
+      await app.projects.index(runs.values())
       const visibleItems = result.items.filter((hit) => {
         if (admin) return true
         const run = runs.get(hit.runID)
-        return run !== undefined && Access.canManage(run.userID ?? null, actor)
+        return run !== undefined && app.workspaces.mayReadRun(run, actor)
       })
       return Http.json(
         {
@@ -71,6 +72,7 @@ export function artifactHandlers(
       if (found instanceof Response) return found
       if (!found) return Http.error("not_found", "No ready artifact with that ID")
       const run = await app.engine.store.get(found.runID)
+      if (run) await app.projects.index([run])
       if (!run || !app.workspaces.mayReadRun(run, actor))
         return Http.error("not_found", "No ready artifact with that ID")
       const { token, expiresAt } = artifacts.link(
@@ -105,7 +107,12 @@ export async function reachableRuns(
 ): Promise<string[] | undefined> {
   const store = app.engine.store
   const reachable = app.workspaces.reach("run", actor, workspaceID)
-  if (!Access.isAdmin(actor)) return (await store.runIDsByUser(actor.id)).filter(reachable)
+  if (!Access.isAdmin(actor)) {
+    const own = [...(await store.getRuns(await store.runIDsByUser(actor.id))).values()]
+    const shared = await Promise.all(app.projects.memberSessions(actor.id).map((id) => app.engine.sessionRuns(id)))
+    const mine = await app.projects.readable(own, actor)
+    return [...new Set([...mine, ...shared.flat()].map((run) => run.id))].filter(reachable)
+  }
   const narrowed = (workspaceID ?? app.workspaces.requested()) !== undefined && app.workspaces.enforced()
   const hidden = new Set(app.personalAgents.hiddenIDs(actor.id))
   if (!narrowed && !hidden.size) return undefined

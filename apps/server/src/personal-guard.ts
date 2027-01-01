@@ -20,7 +20,7 @@ export const ADMIN_ROUTES: ReadonlySet<string> = new Set([
 
 type Resource = "agentID" | "sessionID" | "runID" | "waitID"
 
-const FRESH: Record<Resource, () => string> = {
+export const FRESH: Record<Resource, () => string> = {
   agentID: Id.agent,
   sessionID: () => Id.create("session"),
   runID: () => Id.create("run"),
@@ -42,7 +42,7 @@ export function resources(key: string, params: Record<string, string>): [Resourc
   })
 }
 
-function paramsOf(key: string, pathname: string): Record<string, string> {
+export function paramsOf(key: string, pathname: string): Record<string, string> {
   const [group, name] = key.split(".") as [keyof typeof Api.routes, string]
   const template = (Api.routes[group] as Record<string, { path: string }>)[name]!.path.split("/")
   const given = pathname.split("/")
@@ -77,18 +77,22 @@ export async function substitute(app: Builder.Info, request: Request, actor: () 
     const agentID = await agentOf(app, resource, id, caller)
     if (agentID === undefined || !app.personalAgents.hidden(agentID, caller.id)) continue
     if (ADMIN_ROUTES.has(route.key) && Access.isAdmin(caller)) continue
-    const fresh = FRESH[resource]()
-    url.pathname = url.pathname
-      .split("/")
-      .map((part) => (decodeURIComponent(part) === id ? fresh : part))
-      .join("/")
-    return {
-      request: new Request(url, request),
-      restore: async (response: Response) =>
-        response.headers.get("content-type")?.includes("json")
-          ? new Response((await response.text()).replaceAll(fresh, id), response)
-          : response,
-    }
+    return swap(request, url, id, FRESH[resource]())
   }
   return undefined
+}
+
+/** The same request with `fresh` in place of `id` in its path, and the way back for an answer that repeats it. */
+export function swap(request: Request, url: URL, id: string, fresh: string) {
+  url.pathname = url.pathname
+    .split("/")
+    .map((part) => (decodeURIComponent(part) === id ? fresh : part))
+    .join("/")
+  return {
+    request: new Request(url, request),
+    restore: async (response: Response) =>
+      response.headers.get("content-type")?.includes("json")
+        ? new Response((await response.text()).replaceAll(fresh, id), response)
+        : response,
+  }
 }

@@ -78,6 +78,8 @@ import { AgentChanges } from "./agent-changes"
 import { Approvals } from "./approvals"
 import { AgentReleases } from "./agent-releases"
 import { Autonomy } from "./autonomy"
+import { Projects } from "./projects"
+import { ProjectStore } from "./project-store"
 import { AutonomyStore } from "./autonomy-store"
 import { Portfolio } from "./portfolio"
 import { TestSpendStore } from "./test-spend-store"
@@ -176,6 +178,7 @@ export interface Options {
   autonomy?: AutonomyStore.Store
   /** What saved agent tests cost. Defaults to memory. */
   testSpend?: TestSpendStore.Store
+  projects?: ProjectStore.Store
   /** Who may run each agent. Defaults to memory. */
   agentGrants?: AgentGrantStore.Store
   /** Per-person inbox pointers. Defaults to memory. */
@@ -1356,6 +1359,8 @@ export interface Info extends Host.Info {
     ): Promise<AgentGrant.Info | { errors: { path: (string | number)[]; message: string }[] } | undefined>
     revoke(agentID: string, grantID: string, actor: Auth.Actor): Promise<true | undefined>
   }
+  /** Shared projects: who reads which conversation. */
+  projects: Projects.Service
   autonomy: Autonomy.Service["api"]
   /** Forecast and real cost, and the adoption, quality and value of shared agents. */
   portfolio: ReturnType<typeof Portfolio.create>
@@ -1853,8 +1858,15 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
   })
   await reconnectToolboxMcp()
+  const projects = Projects.create({
+    store: options.projects ?? ProjectStore.memory(),
+    audit: auditStore,
+    run: async (runID) => options.runs.get(runID),
+  })
+  await projects.refresh()
   const workspaces = await Workspaces.create({
     personalOwners: agentMaps.personalOwners,
+    projectMember: (run, userID) => projects.runStanding(run, userID)?.member,
     store: options.workspaceStore ?? WorkspaceStore.memory(),
     audit: auditStore,
     settings: () => state.settings,
@@ -2079,6 +2091,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
     hasPersonal: personal.any,
     hidden: personal.hidden,
+    mayContinue: async (sessionID, actor) => {
+      await projects.refresh()
+      const standing = projects.standing(sessionID, actor.id)
+      return !standing || Access.isAdmin(actor) || (standing.member && !standing.closed)
+    },
     releaseRule,
   })
   const { admitRun, requireRunRights, selectAgent } = admissions
@@ -2106,6 +2123,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     config,
     registry,
     RunHost.create({
+      sharedRun: (runID) => projects.shared(runID),
       options,
       runs,
       gate: (endpoint) => processing.check("model", endpoint),
@@ -2181,6 +2199,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
   const inboxStore = options.inbox ?? InboxStore.memory()
   const inbox = Inbox.create({
+    readable: async (run, actor) => {
+      await projects.refresh()
+      return (await projects.readable([run], actor)).length > 0
+    },
     store: inboxStore,
     runs,
     engine: () => host.engine,
@@ -2705,6 +2727,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     personalAgents: personal,
     agentRecords: agentRecords.api,
     autonomy: autonomy.api,
+    projects,
     portfolio,
     evidencePack: EvidencePackView.create({
       store: options.agents,
