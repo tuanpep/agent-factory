@@ -19,6 +19,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { client } from "@/modules/auth/client";
 import { AccessRequestForm } from "./access-request-form";
+import { MyAgents } from "./my-agents";
 
 /** Several hundred cards at once make the page slow to use, so it draws them a page at a time. */
 const PAGE_SIZE = 50;
@@ -70,6 +71,7 @@ export function AgentDirectoryPage() {
         <Title order={1}>{t("title")}</Title>
         <Anchor href="/">{t("back")}</Anchor>
       </Group>
+      <MyAgents />
       <Text c="dimmed">{t("intro")}</Text>
       <TextInput
         label={t("search")}

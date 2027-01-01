@@ -382,7 +382,8 @@
       "note": "Lẽ ra nên làm gì? (không bắt buộc)",
       "agree": "Tôi đồng ý, chia sẻ",
       "shared": "Đã chia sẻ cho người xây dựng"
-    }
+    },
+    "makeAgent": "Tạo trợ lý từ trò chuyện này"
   },
   "Directory": {
     "showMore": "Xem thêm",
@@ -444,6 +445,55 @@
     "spendUser": "{name}",
     "spendAgent": "Trợ lý {name}",
     "spendDay": "{who} đã chi {spent} trong hạn mức {limit} của hôm nay.",
-    "spendMonth": "{who} đã chi {spent} trong hạn mức {limit} của tháng này."
+    "spendMonth": "{who} đã chi {spent} trong hạn mức {limit} của tháng này.",
+    "expiring": "{agent} không được dùng và sẽ bị xoá vào ngày {date}.",
+    "openAgent": "Mở trợ lý"
+  },
+  "Maker": {
+    "title": "Tạo trợ lý",
+    "editTitle": "Sửa trợ lý",
+    "back": "Về danh mục",
+    "loading": "Đang tải",
+    "describe": "Trợ lý cần làm gì?",
+    "describeHint": "Trả lời câu hỏi về chính sách đổi trả",
+    "propose": "Đề xuất",
+    "name": "Tên",
+    "instructions": "Hướng dẫn",
+    "knowledge": "Kiến thức",
+    "accessTitle": "Trợ lý đọc được gì",
+    "readsNothing": "Chỉ những gì bạn gõ cho nó.",
+    "cannotChange": "Trợ lý đọc bằng quyền của chính bạn và không thể thay đổi gì. Chỉ bạn dùng được.",
+    "tryLabel": "Thử bằng một tin nhắn",
+    "try": "Thử",
+    "answer": "Trả lời",
+    "noAnswer": "Trợ lý không trả lời gì.",
+    "stillWorking": "Trợ lý vẫn đang làm. Xem Hộp thư nếu có câu hỏi.",
+    "save": "Lưu",
+    "saved": "Đã lưu.",
+    "discard": "Bỏ",
+    "delete": "Xoá",
+    "confirmDelete": "Xoá vĩnh viễn",
+    "chat": "Bắt đầu trò chuyện",
+    "edit": "Sửa",
+    "mine": "Trợ lý của tôi",
+    "personal": "Cá nhân"
+  },
+  "Schedules": {
+    "title": "Lịch chạy",
+    "everyDay": "Hằng ngày lúc {time} ({zone})",
+    "everyWeek": "{day} hằng tuần lúc {time} ({zone})",
+    "next": "Lần chạy tới: {date}",
+    "paused": "Đang tạm dừng",
+    "pause": "Tạm dừng",
+    "resume": "Chạy tiếp",
+    "remove": "Xoá",
+    "frequency": "Lặp lại",
+    "daily": "Hằng ngày",
+    "weekly": "Hằng tuần",
+    "weekday": "Thứ",
+    "time": "Giờ",
+    "timeZone": "Múi giờ",
+    "task": "Công việc",
+    "add": "Thêm lịch"
   }
 }

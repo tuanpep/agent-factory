@@ -27,6 +27,7 @@ const POLL_MS = 2000;
 
 export function InboxPage() {
   const t = useTranslations("Inbox");
+  const format = useFormatter();
   const [waiting, setWaiting] = useState<Inbox.Info[] | null>(null);
   const [results, setResults] = useState<Inbox.Info[]>([]);
   const [failed, setFailed] = useState(false);
@@ -153,6 +154,24 @@ export function InboxPage() {
                 </Text>
               ) : null}
             </Stack>
+          ) : item.sourceKind === "personal_agent" ? (
+            <Group key={item.id} justify="space-between">
+              <Text size="sm">
+                {t("expiring", {
+                  agent: item.agent ?? t("agent"),
+                  date: item.expiresAt
+                    ? format.dateTime(new Date(item.expiresAt), {
+                        dateStyle: "medium",
+                      })
+                    : "",
+                })}
+              </Text>
+              <Anchor
+                href={`/agents/${encodeURIComponent(item.agentID ?? "")}`}
+              >
+                {t("openAgent")}
+              </Anchor>
+            </Group>
           ) : (
             <Group key={item.id} justify="space-between">
               <Text size="sm">{item.agent ?? t("agent")}</Text>

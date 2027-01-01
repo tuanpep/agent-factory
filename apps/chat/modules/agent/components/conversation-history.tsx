@@ -51,6 +51,7 @@ import {
   libraryHref,
 } from "../lib/chat-location";
 import { countActiveFilters, type SessionFilter } from "../lib/session-filter";
+import { FROM_KEY } from "../lib/personal-agent";
 import classes from "./workspace.module.css";
 
 export function ConversationHistory({
@@ -121,6 +122,25 @@ export function ConversationHistory({
   const [titleDraft, setTitleDraft] = useState("");
   const [pending, setPending] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement>(null);
+  const [canMake, setCanMake] = useState(false);
+  useEffect(() => {
+    let current = true;
+    // Without an answer the action stays hidden.
+    client.agent
+      .personalRights()
+      .then((rights) => current && setCanMake(rights.create))
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, []);
+  /** The first thing asked describes the job; the maker shows it for review before anything happens. */
+  async function makeFrom(id: string) {
+    const found = await client.session.get(id).catch(() => undefined);
+    const first = found?.runs.toSorted((a, b) => a.id.localeCompare(b.id))[0];
+    if (first?.task) sessionStorage.setItem(FROM_KEY, first.task);
+    window.location.assign("/agents/new");
+  }
   const activeFilters = countActiveFilters(sessionFilter);
   const sessionAgents = agents.map((agent) => ({
     value: agent.id,
@@ -467,6 +487,14 @@ export function ConversationHistory({
                             </ActionIcon>
                           </Menu.Target>
                           <Menu.Dropdown>
+                            {canMake ? (
+                              <Menu.Item
+                                leftSection={<IconPlus size={15} />}
+                                onClick={() => void makeFrom(session.id)}
+                              >
+                                {t("makeAgent")}
+                              </Menu.Item>
+                            ) : null}
                             <Menu.Item
                               leftSection={<IconEdit size={15} />}
                               onClick={() => startRename(session)}

@@ -141,6 +141,32 @@ const assistant = await app.builder.agents.create(
   actor,
 )
 if (!("spec" in assistant)) throw new Error("The fixture agent did not compile")
+// Chat's personal agent test: someone who has never used Studio, in the one team allowed to make agents.
+if (!origin) {
+  const samID = Id.create("user")
+  await identity.createUser({
+    id: samID,
+    email: "sam@example.com",
+    name: "Sam",
+    role: "contributor",
+    passwordHash: await Password.hash("chat-fixture-password"),
+    disabled: false,
+    createdAt: now,
+    updatedAt: now,
+  })
+  await app.builder.toolboxes.maintainers(filesToolbox.detail.id, { maintainers: [adminID], visibility: "org" }, actor)
+  await app.builder.workspaces.joinDefault(samID, "viewer")
+  const workspace = (await app.builder.workspaces.list(actor))[0]!
+  const team = await app.builder.workspaces.createTeam(workspace.id, { name: "Pilot", grant: "viewer" }, actor)
+  if (!("id" in team)) throw new Error("The fixture team was not created")
+  await app.builder.workspaces.updateTeam(team.id, { members: [{ userID: samID, role: "member" }] }, actor)
+  const settings = app.builder.settings.get()
+  const allowed = await app.builder.settings.update(
+    { ...settings, personalAgents: { ...settings.personalAgents, teams: [team.id] } },
+    actor,
+  )
+  if ("errors" in allowed || "conflict" in allowed) throw new Error("The fixture could not allow personal agents")
+}
 // Studio's Admin tests need a builder and a workspace admin. Chat leaves this unset, so isolation stays off there.
 if (origin) {
   const passwordHash = await Password.hash("chat-fixture-password")

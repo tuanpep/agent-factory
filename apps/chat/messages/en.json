@@ -382,7 +382,8 @@
       "note": "What should it have done? (optional)",
       "agree": "I agree, share",
       "shared": "Shared with the builder"
-    }
+    },
+    "makeAgent": "Make an agent from this"
   },
   "Directory": {
     "showMore": "Show more",
@@ -444,6 +445,55 @@
     "spendUser": "{name}",
     "spendAgent": "The agent {name}",
     "spendDay": "{who} has spent {spent} of its {limit} limit for today.",
-    "spendMonth": "{who} has spent {spent} of its {limit} limit for this month."
+    "spendMonth": "{who} has spent {spent} of its {limit} limit for this month.",
+    "expiring": "{agent} is unused and will be removed on {date}.",
+    "openAgent": "Open the agent"
+  },
+  "Maker": {
+    "title": "Make an agent",
+    "editTitle": "Edit agent",
+    "back": "Back to directory",
+    "loading": "Loading",
+    "describe": "What should it do?",
+    "describeHint": "Answer questions about our returns policy",
+    "propose": "Propose",
+    "name": "Name",
+    "instructions": "Instructions",
+    "knowledge": "Knowledge",
+    "accessTitle": "What it can read",
+    "readsNothing": "Only what you type to it.",
+    "cannotChange": "It reads with your own access and cannot change anything. Only you can use it.",
+    "tryLabel": "Try it with a message",
+    "try": "Try",
+    "answer": "Answer",
+    "noAnswer": "It gave no answer.",
+    "stillWorking": "It is still working. Check the Inbox for questions.",
+    "save": "Save",
+    "saved": "Saved.",
+    "discard": "Discard",
+    "delete": "Delete",
+    "confirmDelete": "Delete for good",
+    "chat": "Start a chat",
+    "edit": "Edit",
+    "mine": "My agents",
+    "personal": "Personal"
+  },
+  "Schedules": {
+    "title": "Schedules",
+    "everyDay": "Every day at {time} ({zone})",
+    "everyWeek": "Every {day} at {time} ({zone})",
+    "next": "Next run: {date}",
+    "paused": "Paused",
+    "pause": "Pause",
+    "resume": "Resume",
+    "remove": "Remove",
+    "frequency": "Repeat",
+    "daily": "Daily",
+    "weekly": "Weekly",
+    "weekday": "Day",
+    "time": "Time",
+    "timeZone": "Time zone",
+    "task": "Task",
+    "add": "Add schedule"
   }
 }

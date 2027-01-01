@@ -36,7 +36,11 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         const query = Http.query(c.req.raw, Api.routes.agent.list.query)
         if ("response" in query) return query.response
         const actor = Middleware.actorOf(c)
-        const listed = [...app.engine.summaries(), ...(query.data.maintained ? app.agents.unlisted(actor) : [])]
+        const published = [...app.engine.summaries(), ...(query.data.maintained ? app.agents.unlisted(actor) : [])]
+        const listed = [
+          ...published,
+          ...app.myAgents.summaries(actor).filter((own) => !published.some((agent) => agent.id === own.id)),
+        ]
         const allowed = new Set(
           app.workspaces.visible(
             "agent",

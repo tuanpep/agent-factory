@@ -260,6 +260,9 @@ test("trials stay out of sight, the limit holds and suggestions count against sp
   await expect(w.ada.client.personalAgent.get(trial.id)).rejects.toMatchObject({ status: 404 })
   expect((await w.ada.client.personalAgent.update(again.id, w.input())).trial).toBe(false)
   expect((await w.ada.client.personalAgent.list()).map((agent) => agent.id)).toEqual([again.id])
+  // Never published, and still there to talk to, for its owner only.
+  expect((await w.ada.client.agent.list()).map((agent) => agent.id)).toContain(again.id)
+  expect((await w.bob.client.agent.list()).map((agent) => agent.id)).not.toContain(again.id)
   await expect(w.ada.client.personalAgent.create(w.input({ name: "Second" }))).rejects.toMatchObject({
     status: 400,
     message: expect.stringContaining("1 personal agents"),

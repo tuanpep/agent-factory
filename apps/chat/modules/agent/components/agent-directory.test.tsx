@@ -12,7 +12,13 @@ import { AgentDirectoryPage } from "./agent-directory";
 
 const directory = vi.hoisted(() => vi.fn());
 vi.mock("@/modules/auth/client", () => ({
-  client: { agent: { directory } },
+  client: {
+    agent: {
+      directory,
+      personalRights: () => Promise.resolve({ create: false }),
+    },
+    personalAgent: { list: () => Promise.resolve([]) },
+  },
 }));
 
 Object.defineProperty(window, "matchMedia", {

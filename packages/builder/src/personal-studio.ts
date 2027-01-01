@@ -173,6 +173,21 @@ export function create(deps: Input) {
 
   return {
     trial,
+    /** The actor's kept agents as list entries, so they can be talked to without ever being published. */
+    summaries: (actor: Auth.Actor) =>
+      owned(actor.id)
+        .filter((agentID) => !trial(agentID))
+        .map((agentID) => {
+          const { id, name, description, mode, model, tools } = specs.get(agentID)!
+          return {
+            id,
+            name,
+            description,
+            mode,
+            model: model ?? "",
+            tools: tools.map((ref) => ("toolbox" in ref ? ref.toolbox : ref.mcp)),
+          }
+        }),
     resources: async (actor: Auth.Actor): Promise<PersonalAgent.Resources> => {
       await deps.personal.require(actor.id, "create")
       const usable = deps.suggestions.usableResources(actor, true)
@@ -185,8 +200,12 @@ export function create(deps: Input) {
         knowledgeBases: usable.knowledgeBases,
       }
     },
-    suggest: (input: PersonalAgent.SuggestInput, actor: Auth.Actor): Promise<AgentSuggestion.Info | Errors> =>
-      deps.suggestions.suggestAgent({ description: input.description }, actor, true),
+    suggest: async (input: PersonalAgent.SuggestInput, actor: Auth.Actor): Promise<AgentSuggestion.Info | Errors> => {
+      await deps.personal.require(actor.id, "create")
+      // Asking again starts over, and a forgotten trial must not take the name.
+      for (const agentID of owned(actor.id).filter(trial)) await deps.agents().remove(agentID, actor)
+      return deps.suggestions.suggestAgent({ description: input.description }, actor, true)
+    },
     list: async (actor: Auth.Actor): Promise<PersonalAgent.Summary[]> => {
       await member(actor)
       return owned(actor.id)

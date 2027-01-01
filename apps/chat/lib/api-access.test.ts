@@ -5,6 +5,10 @@ import { isAllowed } from "./api-access";
 it("forwards what Chat calls", () => {
   expect(isAllowed("GET", "/api/agents")).toBe(true);
   expect(isAllowed("GET", "/api/directory")).toBe(true);
+  expect(isAllowed("POST", "/api/personal-agents/suggest")).toBe(true);
+  expect(
+    isAllowed("DELETE", "/api/personal-agents/agt_1-a/schedules/trg_1-a"),
+  ).toBe(true);
   expect(isAllowed("POST", "/api/agents/agt_1-a/access-requests")).toBe(true);
   expect(isAllowed("GET", "/api/access-requests")).toBe(true);
   expect(isAllowed("POST", "/api/approvals/acr_1-a/approve")).toBe(true);
