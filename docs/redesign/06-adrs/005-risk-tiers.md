@@ -1,6 +1,6 @@
 # ADR 005 · Three risk tiers over the existing ceiling
 
-**Status:** proposed, 31 December 2026 · **Report:** §1 point 9, §5.4, §6c, §6g, §7 opportunity 3
+**Status:** accepted, 1 January 2027 · **Report:** §1 point 9, §5.4, §6c, §6g, §7 opportunity 3
 
 ## Context
 
