@@ -106,6 +106,8 @@ export interface Service {
   hasTeam(teamID: string): boolean
   /** Whether this person is on the team. */
   inTeam(teamID: string, userID: string): boolean
+  /** Every team and who is on it, whether or not workspace isolation is on. */
+  allTeams(): { id: string; name: string; memberIDs: string[]; leadIDs: string[] }[]
   listSecrets(workspaceID: string, actor: Auth.Actor): Promise<Workspace.SecretMetadata[] | undefined>
   putSecret(
     workspaceID: string,
@@ -729,6 +731,17 @@ export async function create(deps: Deps): Promise<Service> {
     },
     hasTeam(teamID) {
       return teams.has(teamID)
+    },
+    allTeams() {
+      return [...teams.values()].map((team) => {
+        const own = teamMembers.filter((item) => item.teamID === team.id)
+        return {
+          id: team.id,
+          name: team.name,
+          memberIDs: own.map((item) => item.userID),
+          leadIDs: own.filter((item) => item.role === "lead").map((item) => item.userID),
+        }
+      })
     },
     inTeam(teamID, userID) {
       return teamMembers.some((item) => item.teamID === teamID && item.userID === userID)

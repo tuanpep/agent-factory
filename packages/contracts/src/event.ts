@@ -10,6 +10,7 @@ import { Memory } from "./memory"
 import { Permission } from "./permission"
 import { Presentation } from "./presentation"
 import { Run } from "./run"
+import { Spend } from "./spend"
 import { TaskList } from "./task-list"
 import { TokenUsage } from "./token-usage"
 import { Transform } from "./transform"
@@ -303,6 +304,9 @@ export const Info = z.discriminatedUnion("type", [
     limit: z.enum(["tokens", "cost", "quota"]),
     used: z.number(),
     max: z.number(),
+    /** Which spending limit stopped the run, for a `quota`. */
+    scope: Spend.Scope.optional(),
+    window: Spend.Window.optional(),
   }),
   z.object({
     ...base,

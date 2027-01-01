@@ -64,7 +64,7 @@ export interface Settings {
   fallbacks?: ModelSettings[]
   /** `fallbacks` are the allowed alternatives of an approved provider switch. */
   approvedSwitch?: boolean
-  /** Optional per-user and per-agent cost quotas, in US dollars. */
+  /** Optional spending limits, in US dollars. */
   quotas?: SettingsContract.Info["quotas"]
   /** How many runs may go on at once. */
   runLimits?: SettingsContract.Info["runLimits"]
@@ -100,6 +100,8 @@ export interface Options {
   mayAnswer?: Engine.Options["mayAnswer"]
   ownedWait?: Engine.Options["ownedWait"]
   agentRefusal?: Engine.Options["agentRefusal"]
+  /** See `Engine.Options.spendTeams`. */
+  spendTeams?: Engine.Options["spendTeams"]
   /** See `Engine.Options.approveSwitch`. */
   approveSwitch?: Engine.Options["approveSwitch"]
   /** Content guards applied by the engine at each stage. */
@@ -273,6 +275,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     ...(options.authorize ? { authorize: options.authorize } : {}),
     ...(options.mayAnswer ? { mayAnswer: options.mayAnswer } : {}),
     ...(options.ownedWait ? { ownedWait: options.ownedWait } : {}),
+    ...(options.spendTeams ? { spendTeams: options.spendTeams } : {}),
     ...(options.agentRefusal ? { agentRefusal: options.agentRefusal } : {}),
     ...(options.approveSwitch ? { approveSwitch: options.approveSwitch } : {}),
     ...(options.guards ? { guards: options.guards } : {}),

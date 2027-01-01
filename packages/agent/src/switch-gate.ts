@@ -1,7 +1,7 @@
 export * as SwitchGate from "./switch-gate"
 
 import type { Run } from "@xone/contracts/run"
-import type { Settings } from "@xone/contracts/settings"
+import { Spend } from "@xone/contracts/spend"
 import type { Agent } from "./agent"
 import type { Model } from "./model"
 import type { Store } from "./store"
@@ -28,7 +28,8 @@ export interface Options {
   store: Store.Store
   run: Run.Info
   agent: Agent.Info
-  quotas?: Settings.Info["quotas"]
+  /** The spending limits the run is held to. */
+  limits?: () => Promise<readonly Spend.Limit[]>
   /** Unset: no run ever switches. */
   approve?: Approve
   /** Why the run may no longer act at all. */
@@ -88,27 +89,19 @@ async function unknownWrite({ store, run }: Options) {
 }
 
 /**
- * What is left before this run's first output, so it has spent nothing that is known: its own budget, and the user's
- * and agent's quotas over what their other runs cost.
+ * What is left before this run's first output, so it has spent nothing that is known: its own budget, and each spending
+ * limit over what the other runs it counts cost.
  */
 async function remaining(options: Options): Promise<Remaining> {
-  const { run, agent, store, quotas } = options
+  const { run, agent, store } = options
   const now = options.now?.() ?? new Date()
   const left: number[] = agent.budget?.maxCost === undefined ? [] : [agent.budget.maxCost]
-  for (const scope of ["user", "agent"] as const) {
-    if (scope === "user" && run.userID === undefined) continue
-    for (const window of ["daily", "monthly"] as const) {
-      const max = quotas?.[scope]?.[window]
+  for (const limit of (await options.limits?.()) ?? []) {
+    for (const window of Spend.WINDOWS) {
+      const max = Spend.maxOf(limit, window)
       if (max === undefined) continue
-      const since = new Date(
-        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), window === "daily" ? now.getUTCDate() : 1),
-      ).toISOString()
-      const spent = await store.costSince({
-        since,
-        excludeRunID: run.id,
-        ...(scope === "user" ? { userID: run.userID } : { agentID: run.agentID }),
-      })
-      left.push(max - spent)
+      const since = Spend.windowStart(window, now)
+      left.push(max - (await store.costSince({ ...limit.query, since, excludeRunID: run.id })))
     }
   }
   return {

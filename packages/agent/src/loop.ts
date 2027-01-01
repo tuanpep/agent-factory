@@ -12,6 +12,7 @@ import type { Run } from "@xone/contracts/run"
 import type { TaskList } from "@xone/contracts/task-list"
 import type { Transform as TransformContract } from "@xone/contracts/transform"
 import { Id } from "@xone/contracts/id"
+import { Spend } from "@xone/contracts/spend"
 import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
@@ -139,16 +140,10 @@ export interface Options {
    * it to the open run's own usage. Defaults to zero.
    */
   delegatedUsage?: () => TokenUsage.Info
-  /** Platform cost quotas for this run's user and agent, checked at start and between steps. */
-  quotas?: {
-    user?: { daily?: number; monthly?: number }
-    agent?: { daily?: number; monthly?: number }
-  }
-  /**
-   * Recorded cost already spent for a scope since `since` (ISO), excluding the current run. The loop adds the open
-   * run's own cost. Defaults to zero when unset.
-   */
-  quotaSpent?: (input: { scope: "user" | "agent"; since: string }) => Promise<number>
+  /** The spending limits this run is held to, checked at start and between steps. */
+  limits?: () => Promise<readonly Spend.Limit[]>
+  /** What the runs matching a limit spent since `since`, leaving this run out. */
+  quotaSpent?: (input: Spend.Query & { since: string }) => Promise<number>
   /** Clock for quota day/month windows. Defaults to the current time. */
   now?: () => Date
   /** Earlier conversation (a session's previous run), without its system prompt. Goes before the task. */
@@ -1891,43 +1886,47 @@ async function overBudget(options: Options, state: State): Promise<Exceeded | un
   return undefined
 }
 
-/** Ends the run when the user's or the agent's daily/monthly cost quota is passed. */
+/** Ends the run when a spending limit is passed. The one with the least left, the strictest, is the one named. */
 async function overQuota(options: Options, state: State): Promise<Exceeded | undefined> {
-  if (!options.quotas) return undefined
+  const limits = await options.limits?.()
+  if (!limits?.length) return undefined
   const now = options.now?.() ?? new Date()
-  for (const scope of ["user", "agent"] as const) {
-    if (scope === "user" && options.userID === undefined) continue
-    const limits = options.quotas[scope]
-    if (!limits) continue
-    for (const window of ["day", "month"] as const) {
-      const max = window === "day" ? limits.daily : limits.monthly
+  let strictest: { limit: Spend.Limit; window: Spend.Window; used: number; max: number } | undefined
+  for (const limit of limits) {
+    for (const window of Spend.WINDOWS) {
+      const max = Spend.maxOf(limit, window)
       if (max === undefined) continue
-      const since = windowStart(window, now)
-      const prior = options.quotaSpent ? await options.quotaSpent({ scope, since }) : 0
+      const since = Spend.windowStart(window, now)
+      const prior = options.quotaSpent ? await options.quotaSpent({ ...limit.query, since }) : 0
       const used = prior + state.usage.cost
-      if (used > max) {
-        await options.publish({
-          type: "budget.exceeded",
-          step: state.steps,
-          limit: "quota",
-          used,
-          max,
-        })
-        return {
-          kind: "budget",
-          limit: "quota",
-          message: `Stopped: the ${scope} has spent $${used.toFixed(4)} this ${window}, over its quota of $${max}.`,
-        }
-      }
+      if (used > max && (!strictest || max - used < strictest.max - strictest.used))
+        strictest = { limit, window, used, max }
     }
   }
-  return undefined
+  if (!strictest) return undefined
+  const { limit, window, used, max } = strictest
+  await options.publish({
+    type: "budget.exceeded",
+    step: state.steps,
+    limit: "quota",
+    used,
+    max,
+    scope: limit.scope,
+    window,
+  })
+  return {
+    kind: "budget",
+    limit: "quota",
+    message: `Stopped: ${spender(limit, options.agentID)} has spent $${used.toFixed(4)} this ${window}, over its quota of $${max}.`,
+  }
 }
 
-function windowStart(window: "day" | "month", now: Date): string {
-  return window === "day"
-    ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString()
-    : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString()
+/** Who a limit is on, as the refusal names them. */
+function spender(limit: Spend.Limit, agentID: string | undefined) {
+  if (limit.scope === "company") return "the company"
+  if (limit.scope === "team") return `the team '${limit.name}'`
+  if (limit.scope === "user") return "the user"
+  return limit.id === agentID ? "the agent" : `the delegating agent '${limit.name ?? limit.id}'`
 }
 
 /**

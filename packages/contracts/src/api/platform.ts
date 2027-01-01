@@ -11,6 +11,7 @@ import { Provider } from "../provider"
 import { Registry } from "../registry"
 import { Search } from "../search"
 import { Settings } from "../settings"
+import { Spend } from "../spend"
 import { Usage } from "../usage"
 
 export const health = {
@@ -58,6 +59,11 @@ export const audit = {
 
 export const usage = {
   get: { method: "GET", path: "/api/usage", query: Usage.Query, response: Usage.Report },
+} as const
+
+/** Spending limits against what was spent this day and month. */
+export const spend = {
+  get: { method: "GET", path: "/api/spend", response: Spend.Report },
 } as const
 
 export const settings = {

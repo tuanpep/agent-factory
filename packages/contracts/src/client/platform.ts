@@ -52,6 +52,10 @@ export function create({ send, read }: ClientTransport.Transport) {
         ),
     },
 
+    spend: {
+      get: async () => read(await send(Api.routes.spend.get), Api.routes.spend.get.response),
+    },
+
     settings: {
       get: async () => read(await send(Api.routes.settings.get), Api.routes.settings.get.response),
       update: async (input: z.input<typeof Api.routes.settings.update.body>) =>

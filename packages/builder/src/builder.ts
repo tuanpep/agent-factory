@@ -46,6 +46,7 @@ import { Settings } from "@xone/contracts/settings"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { Trigger } from "@xone/contracts/trigger"
+import type { Spend } from "@xone/contracts/spend"
 import { Usage } from "@xone/contracts/usage"
 import type { Inbox as InboxContract } from "@xone/contracts/inbox"
 import { Integration } from "@xone/contracts/integration"
@@ -103,6 +104,7 @@ import { Plugins } from "./plugins"
 import { Catalog } from "./catalog"
 import { PolicyCeiling } from "./policy-ceiling"
 import { Reports } from "./reports"
+import { SpendReport } from "./spend"
 import { MarketplaceCatalog } from "./marketplace"
 import { Connections } from "./connections"
 import { Toolboxes } from "./toolboxes"
@@ -1193,6 +1195,8 @@ export interface Info extends Host.Info {
   evaluations: Pick<ReturnType<typeof Sampling.create>, "listByRun" | "listByAgent" | "consent" | "setConsent">
   /** Usage totals grouped by user, agent or model. Non-admins see only their own runs. */
   usage(query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report>
+  /** Spending limits against what was spent this day and month. For admins. */
+  spend(actor?: Auth.Actor): Promise<Spend.Report>
   /** Lifecycle audit entries recorded by this builder, oldest first. */
   auditToolboxLifecycle(): AuditReport.LifecycleEntry[]
   /** Admin auth audit export from the append-only auth audit store. */
@@ -1219,6 +1223,8 @@ export interface Info extends Host.Info {
     count(actor: Auth.Actor): Promise<InboxContract.Count>
     get(itemID: string, actor: Auth.Actor): Promise<InboxContract.Info | undefined>
     read(itemID: string, actor: Auth.Actor): Promise<InboxContract.Info | undefined>
+    /** Puts a spending warning in the inbox of whoever is to be told. Runs and settings changes already ask for it. */
+    checkSpend(): Promise<void>
   }
   grants: {
     mayUse(agentID: string, actor: Auth.Actor | undefined): boolean
@@ -1767,7 +1773,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       if (mcpSettingsChanged(before, after)) await reconnectToolboxMcp()
     },
     refresh: agents.refresh,
-    resume: () => semanticMemory.resume(),
+    resume: () => {
+      semanticMemory.resume()
+      // A lower limit may already be close.
+      void inbox.checkSpend().catch((cause: unknown) => console.error("Could not check spending limits.", cause))
+    },
     recordConfig,
   })
   const agentGrants = await AgentGrants.create({
@@ -1886,6 +1896,17 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       redactionValues,
     }),
   )
+  const spend = SpendReport.create({
+    runs,
+    settings: () => state.settings,
+    teams: () => workspaces.allTeams(),
+    accounts: async () => (await options.listAccounts?.()) ?? [],
+    agents: () => [...specs.values()].map((spec) => ({ id: spec.id, name: spec.name })),
+    ownersOf: (agentID) => {
+      const record = agentRecords.api.get(agentID)
+      return [record?.ownerID ?? undefined, record?.backupOwnerID ?? undefined]
+    },
+  })
   const inboxStore = options.inbox ?? InboxStore.memory()
   const inbox = Inbox.create({
     store: inboxStore,
@@ -1895,6 +1916,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       const record = agentRecords.api.get(agentID)
       return record ? { ownerID: record.ownerID, backupOwnerID: record.backupOwnerID } : undefined
     },
+    spendWarnings: spend.warnings,
     access: {
       list: () => accessRequests.list(),
       grantors: (record) => accessRequests.grantors(record),
@@ -2151,6 +2173,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     runs,
     workspaces,
     auditStore,
+    settings: () => state.settings,
     ...(options.identityEvents ? { identityEvents: options.identityEvents } : {}),
     spec: (agentID) => specs.get(agentID),
     versionRecordOfAgent,
@@ -2204,6 +2227,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     agentRecords: agentRecords.api,
     grants: agentGrants,
     inbox,
+    spend: spend.report,
     accessRequests: {
       request: async (agentID, input, actor) => {
         const saved = await accessRequests.request(agentID, input, actor)

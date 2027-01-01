@@ -52,6 +52,7 @@ export const routes = {
   registry: RegistryRoutes.registry,
   plugin: RegistryRoutes.plugin,
   usage: PlatformRoutes.usage,
+  spend: PlatformRoutes.spend,
   settings: PlatformRoutes.settings,
   artifact: RunRoutes.artifact,
   run: RunRoutes.run,

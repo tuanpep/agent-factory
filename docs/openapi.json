@@ -6201,6 +6201,22 @@
                   },
                   "max": {
                     "type": "number"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "company",
+                      "team",
+                      "user",
+                      "agent"
+                    ]
+                  },
+                  "window": {
+                    "type": "string",
+                    "enum": [
+                      "day",
+                      "month"
+                    ]
                   }
                 },
                 "required": [
