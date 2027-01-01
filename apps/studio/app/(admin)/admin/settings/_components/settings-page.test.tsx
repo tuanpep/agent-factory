@@ -158,3 +158,25 @@ it("saves an approved processing location, observing by default", async () => {
     ),
   );
 });
+
+it("saves the sensitive data policy, observing by default", async () => {
+  const settings = { ...Settings.Info.parse({}), revision: 3 };
+  mocks.get.mockResolvedValue(settings);
+  mocks.update.mockResolvedValue(settings);
+  render(<SettingsPage />);
+
+  fireEvent.click(await screen.findByRole("checkbox", { name: "IBAN" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+  await waitFor(() =>
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sensitiveData: {
+          mode: "observe",
+          action: "redact",
+          types: ["email", "phone", "card", "national_id"],
+        },
+      }),
+    ),
+  );
+});

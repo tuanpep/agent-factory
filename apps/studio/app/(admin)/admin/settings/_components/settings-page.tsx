@@ -33,7 +33,7 @@ import {
   type SettingsSave,
 } from "@/app/_components/platform-settings";
 import { client } from "@/app/_lib/client";
-import { issueAt } from "@/app/_lib/issues";
+import { issueAt, type Issues } from "@/app/_lib/issues";
 import { invalidate } from "@/app/_lib/use-request";
 import { hasPermissiveWildcard } from "../_lib/permission-rules";
 import {
@@ -56,6 +56,7 @@ import {
 import { validateRunLimits } from "../_lib/run-limits";
 import { CreateWorkspace } from "./create-workspace";
 import { ProcessingSection } from "./processing-section";
+import { SensitiveDataSection } from "./sensitive-data-section";
 
 function SsoSettingsForm({
   settings,
@@ -81,6 +82,7 @@ function SsoSettingsForm({
   const [services, setServices] = useState(() =>
     settings.processing.services.map(serviceDraft),
   );
+  const [sensitiveData, setSensitiveData] = useState(settings.sensitiveData);
   const [exportContent, setExportContent] = useState(
     settings.telemetry.exportContent,
   );
@@ -137,17 +139,22 @@ function SsoSettingsForm({
     const ranking = validateReranker(reranker);
     const limits = validateRunLimits({ perUser, total });
     const processing = validateServices(services);
+    const noTypes: Issues = sensitiveData.types.length
+      ? {}
+      : { "sensitiveData.types": t("sensitiveData.noTypes") };
     if (
       "issues" in parsed ||
       "issues" in ranking ||
       "issues" in limits ||
-      "issues" in processing
+      "issues" in processing ||
+      !sensitiveData.types.length
     ) {
       form.invalid({
         ...("issues" in parsed ? parsed.issues : {}),
         ...("issues" in ranking ? ranking.issues : {}),
         ...("issues" in limits ? limits.issues : {}),
         ...("issues" in processing ? processing.issues : {}),
+        ...noTypes,
       });
       return;
     }
@@ -174,6 +181,7 @@ function SsoSettingsForm({
           mode: processingMode,
           services: processing.services,
         },
+        sensitiveData,
         telemetry: { exportContent },
         knowledge: { ...settings.knowledge, reranker: ranking.reranker },
         runLimits: limits.runLimits,
@@ -583,6 +591,15 @@ function SsoSettingsForm({
           onServices={(next) => {
             form.touched();
             setServices(next);
+          }}
+        />
+        <SensitiveDataSection
+          value={sensitiveData}
+          issues={issues}
+          disabled={pending}
+          onChange={(next) => {
+            form.touched();
+            setSensitiveData(next);
           }}
         />
         <FormSection id="telemetry-settings" title={t("telemetry.title")}>

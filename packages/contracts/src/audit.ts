@@ -201,6 +201,7 @@ export const ConfigType = z.enum([
   "config.processing.observed",
   "config.processing.refused",
   "config.sensitive.observed",
+  "config.sensitive.redacted",
   "config.sensitive.refused",
 ])
 export type ConfigType = z.infer<typeof ConfigType>
