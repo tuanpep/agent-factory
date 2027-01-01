@@ -85,6 +85,8 @@ import { ChangeStore } from "./change-store"
 import { Definitions } from "./domains/definitions"
 import { AgentStore } from "./agent-store"
 import { AgentRecordStore } from "./agent-record-store"
+import { ExternalAgentStore } from "./external-agent-store"
+import { ExternalAgents } from "./external-agents"
 import { AgentRecords } from "./agent-records"
 import { AgentGrantStore } from "./agent-grant-store"
 import { AgentGrants } from "./agent-grants"
@@ -162,6 +164,8 @@ export interface Options {
   agents: AgentStore.Store
   /** Governance records stored beside agents. Defaults to memory. */
   agentRecords?: AgentRecordStore.Store
+  /** Agents an admin recorded that run in other tools. Kept in memory when unset. */
+  externalAgents?: ExternalAgentStore.Store
   /** Probations, earned grants and reversals. Defaults to memory. */
   autonomy?: AutonomyStore.Store
   /** What saved agent tests cost. Defaults to memory. */
@@ -1323,6 +1327,8 @@ export interface Info extends Host.Info {
   }
   /** What a team lead sees about the agents that serve their team. */
   teamView: ReturnType<typeof TeamView.create>
+  /** The admin's inventory of agents that run elsewhere. Nothing here calls them. */
+  externalAgents: ReturnType<typeof ExternalAgents.create>
   grants: {
     mayUse(agentID: string, actor: Auth.Actor | undefined): boolean
     list(agentID: string, actor: Auth.Actor): AgentGrant.Info[] | undefined
@@ -2172,6 +2178,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
   })
 
+  const externalAgentStore = options.externalAgents ?? ExternalAgentStore.memory()
+  const externalAgents = ExternalAgents.create({
+    store: externalAgentStore,
+    record: (type, actor, target) => recordConfig(type, actor, target, null, null),
+  })
   const scoreStore = options.scores ?? ScoreStore.memory()
   const teamView = TeamView.create({
     workspaces: workspaces.store,
@@ -2679,6 +2690,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     grants: agentGrants,
     inbox,
     teamView,
+    externalAgents,
     spend: spend.report,
     accessRequests: {
       request: async (agentID, input, actor) => {

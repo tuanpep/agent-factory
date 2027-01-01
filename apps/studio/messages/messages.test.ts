@@ -148,6 +148,13 @@ it.each([
       host: "x",
       hosts: "x",
       tier: "x",
+      // Fixed process diagrams and the agent inventory.
+      path: "x",
+      row: 1,
+      problem: "x",
+      added: 1,
+      updated: 1,
+      skipped: 1,
     }),
   );
   expect(failed).toEqual([]);

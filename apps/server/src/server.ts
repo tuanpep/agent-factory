@@ -80,6 +80,7 @@ import { autonomyHandlers } from "./handlers/autonomy"
 import { usageHandlers } from "./handlers/usage"
 import { inboxHandlers } from "./handlers/inbox"
 import { teamViewHandlers } from "./handlers/team-view"
+import { externalAgentHandlers } from "./handlers/external-agent"
 import { waitHandlers } from "./handlers/wait"
 import { writeHandlers } from "./handlers/write"
 import { directorySyncHandlers } from "./handlers/directory-sync"
@@ -666,6 +667,7 @@ export function create(
       .route("/", waitHandlers(app))
       .route("/", inboxHandlers(app))
       .route("/", teamViewHandlers(app))
+      .route("/", externalAgentHandlers(app))
       .route("/", writeHandlers(app))
       .route("/", registryHandlers(app, identity))
       .route("/", pluginHandlers(app))
