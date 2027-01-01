@@ -44,6 +44,8 @@ export interface Store {
   list(): Promise<Record[]>
   /** Oldest first, by `seq`. */
   listConfig(): Promise<ConfigRecord[]>
+  /** Both kinds numbered above `seq`, oldest first, at most `limit`. */
+  since(seq: number, limit: number): Promise<(Record | ConfigRecord)[]>
   close(): Promise<void>
 }
 
@@ -65,6 +67,11 @@ export function memory(): Store {
     },
     list: async () => records.filter((record) => !isConfig(record)).map(clone),
     listConfig: async () => records.filter(isConfig).map(clone),
+    since: async (seq, limit) =>
+      records
+        .filter((record) => record.seq > seq)
+        .slice(0, limit)
+        .map(clone),
     close: async () => {},
   }
 }

@@ -24,7 +24,7 @@ export const RECENT_WINDOW_MS = 10 * 60_000
 /** Personal access tokens carry this prefix; sessions use an unprefixed opaque token. */
 export const PAT_PREFIX = "xone_pat_"
 
-const SCOPE_RANK: Record<Auth.Scope, number> = { read: 1, write: 2, admin: 3 }
+const SCOPE_RANK: Record<Auth.Scope, number> = { audit: 0, read: 1, write: 2, admin: 3 }
 
 /** Sliding idle expiry is written at most once per session in this window. */
 export const SESSION_TOUCH_INTERVAL_MS = 5 * 60 * 1000
@@ -271,7 +271,8 @@ export function authenticate(options: {
     if (resolved.method === "pat") {
       // An install admin's token still acts with install-wide power there, so it keeps needing the admin scope.
       const required: Auth.Scope = needsAdmin && (admin || !delegated) ? "admin" : UNSAFE.has(method) ? "write" : "read"
-      if (!hasScope(resolved.token.scopes, required))
+      const auditRead = route.key === "audit.stream" && resolved.token.scopes.includes("audit")
+      if (!auditRead && !hasScope(resolved.token.scopes, required))
         return Http.error(
           "forbidden",
           `This token lacks the ${required} scope`,

@@ -124,7 +124,8 @@
       "secrets": "Bí mật",
       "connections": "Kết nối",
       "sessions": "Phiên đăng nhập",
-      "tokens": "Token truy cập"
+      "tokens": "Token truy cập",
+      "allRecords": "Toàn bộ"
     },
     "settings": "Tùy chọn"
   },
@@ -640,7 +641,8 @@
     "scopes": {
       "read": "Đọc",
       "write": "Ghi",
-      "admin": "Quản trị"
+      "admin": "Quản trị",
+      "audit": "Kiểm toán (chỉ đọc)"
     },
     "list": {
       "label": "Token truy cập",
@@ -1216,6 +1218,9 @@
           "enabled": "Bật kênh",
           "sender_added": "Thêm người gửi vào kênh",
           "sender_removed": "Gỡ người gửi khỏi kênh"
+        },
+        "run": {
+          "write_settled": "Đã chốt thao tác ghi chưa rõ"
         }
       }
     }
@@ -4849,5 +4854,51 @@
       "lift": "Bỏ đình chỉ {name}",
       "owner": "Giao chủ sở hữu cho {name}"
     }
+  },
+  "AuditStream": {
+    "title": "Toàn bộ bản ghi kiểm toán",
+    "hint": "Đăng nhập, thay đổi cấu hình, lượt chạy, lệnh gọi công cụ, phê duyệt và thao tác ghi ở một nơi, mới nhất trước. Lượt chạy xuất hiện khi kết thúc.",
+    "filters": {
+      "category": "Loại",
+      "result": "Kết quả",
+      "actor": "Người thực hiện",
+      "account": "Tài khoản đã hành động",
+      "target": "Đối tượng",
+      "action": "Hành động",
+      "runID": "Lượt chạy",
+      "from": "Từ (giờ ISO)",
+      "to": "Đến (giờ ISO)"
+    },
+    "columns": {
+      "time": "Thời gian",
+      "category": "Việc gì",
+      "actor": "Ai",
+      "target": "Đối tượng",
+      "result": "Kết quả",
+      "run": "Lượt chạy"
+    },
+    "categories": {
+      "account": "Tài khoản và đăng nhập",
+      "configuration": "Cấu hình",
+      "run": "Lượt chạy",
+      "tool_call": "Gọi công cụ",
+      "approval": "Phê duyệt",
+      "write": "Thao tác ghi"
+    },
+    "results": {
+      "ok": "Thành công",
+      "error": "Lỗi",
+      "denied": "Bị từ chối",
+      "unknown": "Chưa rõ"
+    },
+    "as": "dưới tài khoản {name}",
+    "none": "Không có",
+    "search": "Tìm",
+    "failed": "Không tìm được",
+    "invalid": "Kiểm tra lại bộ lọc. Thời gian viết dạng 2027-01-31T00:00:00Z.",
+    "empty": "Không có bản ghi phù hợp",
+    "count": "Đang hiện {count} bản ghi",
+    "older": "Tải bản ghi cũ hơn",
+    "download": "Tải các bản ghi đang hiện"
   }
 }

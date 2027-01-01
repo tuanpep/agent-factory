@@ -273,7 +273,8 @@ export interface Store {
   /** Appends one identity audit event. */
   recordAuthEvent(event: AuthEvent): Promise<void>
   /** All identity audit events, oldest first, by `seq`. */
-  authEvents(): Promise<StoredAuthEvent[]>
+  /** The account log, oldest first; with `after`, only what is numbered above it. */
+  authEvents(after?: number): Promise<StoredAuthEvent[]>
   createPersonalAccessToken(token: PersonalAccessToken): Promise<void>
   /** Looks a token up by its stored SHA-256 digest. */
   personalAccessToken(tokenHash: string): Promise<PersonalAccessToken | undefined>
@@ -622,7 +623,8 @@ export function memory(): Store {
     },
     deleteRunAsGrant: async (userID, granteeID) => runAsGrants.delete(grantKey(userID, granteeID)),
     recordAuthEvent: async (event) => void events.push(clone(event)),
-    authEvents: async () => events.map((event, index) => ({ ...clone(event), seq: index + 1 })),
+    authEvents: async (after = 0) =>
+      events.slice(after).map((event, index) => ({ ...clone(event), seq: after + index + 1 })),
     close: async () => {},
   }
 }

@@ -98,6 +98,8 @@ import type { Artifacts } from "./artifacts"
 import { AuditReport } from "./audit"
 import { ConnectionStore } from "./connection-store"
 import { AuditStore } from "./audit-store"
+import { AuditStreamStore } from "./audit-stream-store"
+import { AuditStreamView } from "./audit-stream"
 import type { IdentityStore } from "./identity-store"
 import { Extract } from "./extract"
 import { FileStore } from "./file-store"
@@ -226,8 +228,10 @@ export interface Options {
   audit?: AuditStore.Store
   /** What each finished run did, kept after its chat is deleted. Defaults to memory. */
   runFacts?: RunFactStore.Store
+  /** The numbered audit stream. Defaults to memory. */
+  auditStream?: AuditStreamStore.Store
   /** The account log, whose MCP sign-in events the auth audit export includes. */
-  identityEvents?: () => Promise<IdentityStore.StoredAuthEvent[]>
+  identityEvents?: (after?: number) => Promise<IdentityStore.StoredAuthEvent[]>
   /** Workspace, team, and membership storage. Defaults to memory. */
   workspaceStore?: WorkspaceStore.Store
   /** Accounts used to backfill the default workspace. */
@@ -1203,6 +1207,8 @@ export interface Info extends Host.Info {
    * when there is no such run or it is not theirs.
    */
   auditRun(runID: string, actor: Auth.Actor): Promise<RunAuditContract.Info | undefined>
+  /** The one stream of audit records: search, pull and push. Apps call `tick` on a timer. */
+  auditStream: Pick<AuditStreamView.Service, "read" | "tick" | "collect">
   /** Admin audit export of toolbox calls from stored runs. */
   auditToolboxCalls(query?: Audit.Query): Promise<Audit.Export>
   /** Scores recorded for finished runs, oldest first. */
@@ -2544,6 +2550,17 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       },
     },
     ...reports.api,
+    auditStream: AuditStreamView.create({
+      store: options.auditStream ?? AuditStreamStore.memory(),
+      audit: auditStore,
+      facts: runFactStore,
+      ...(options.identityEvents ? { accountEvents: options.identityEvents } : {}),
+      secrets: (actor) => [...redactionValues(), ...(actor ? secrets.valuesFor(actor) : [])],
+      settings: () => state.settings,
+      ...(options.resolveSecret ? { resolveSecret: async (name: string) => options.resolveSecret!(name) } : {}),
+      approvedInternalHosts: () => state.settings.egress.approvedInternalHosts,
+      report: (message) => console.error(message),
+    }),
     runFacts: { list: runFacts.list, backfill: runFacts.backfill },
     auditToolboxCalls: toolboxes.auditToolboxCalls,
     auditToolboxLifecycle: toolboxes.auditToolboxLifecycle,

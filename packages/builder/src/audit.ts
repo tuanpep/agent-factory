@@ -23,7 +23,7 @@ const OAuthDetail = z.object({
 })
 
 /** MCP sign-in events live in the account log; this puts one in the export's shape. */
-function oauthRecords(event: IdentityStore.StoredAuthEvent): Audit.AuthRecord[] {
+export function oauthRecords(event: IdentityStore.StoredAuthEvent): Audit.AuthRecord[] {
   const type = Audit.AuthType.safeParse(event.type)
   if (!type.success || !type.data.startsWith("oauth.")) return []
   const { reason, actorID, ...detail } = OAuthDetail.parse(JSON.parse(event.detail ?? "{}"))

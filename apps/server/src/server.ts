@@ -269,7 +269,7 @@ export async function compose(
     createRunAsGrant: (grant) => identity.createRunAsGrant(grant),
     deleteRunAsGrant: (userID, granteeID) => identity.deleteRunAsGrant(userID, granteeID),
     recordAuthEvent: (event) => identity.recordAuthEvent(event),
-    authEvents: () => identity.authEvents(),
+    authEvents: (after) => identity.authEvents(after),
     createPersonalAccessToken: (token) => identity.createPersonalAccessToken(token),
     personalAccessToken: (tokenHash) => identity.personalAccessToken(tokenHash),
     listPersonalAccessTokensForUser: (userID) => identity.listPersonalAccessTokensForUser(userID),
@@ -326,7 +326,7 @@ export async function compose(
     resolveSecret: (name) => resolveSecret(name),
     rateLimit,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
-    identityEvents: () => identity.authEvents(),
+    identityEvents: (after) => identity.authEvents(after),
     listAccounts: async () =>
       (await identity.listUsers()).map((account) => ({
         id: account.id,

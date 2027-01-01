@@ -124,7 +124,8 @@
       "secrets": "Secrets",
       "connections": "Connections",
       "sessions": "Sessions",
-      "tokens": "Access tokens"
+      "tokens": "Access tokens",
+      "allRecords": "All records"
     },
     "settings": "Preferences"
   },
@@ -640,7 +641,8 @@
     "scopes": {
       "read": "Read",
       "write": "Write",
-      "admin": "Admin"
+      "admin": "Admin",
+      "audit": "Audit (read only)"
     },
     "list": {
       "label": "Access tokens",
@@ -1216,6 +1218,9 @@
           "enabled": "Channel turned on",
           "sender_added": "Channel sender added",
           "sender_removed": "Channel sender removed"
+        },
+        "run": {
+          "write_settled": "Uncertain write settled"
         }
       }
     }
@@ -4849,5 +4854,51 @@
       "lift": "Lift the suspension of {name}",
       "owner": "Assign an owner to {name}"
     }
+  },
+  "AuditStream": {
+    "title": "All audit records",
+    "hint": "Sign-ins, configuration changes, runs, tool calls, approvals and writes in one place, newest first. Runs appear when they finish.",
+    "filters": {
+      "category": "Kind",
+      "result": "Result",
+      "actor": "Person",
+      "account": "Account that acted",
+      "target": "Item",
+      "action": "Action",
+      "runID": "Run",
+      "from": "From (ISO time)",
+      "to": "To (ISO time)"
+    },
+    "columns": {
+      "time": "Time",
+      "category": "What",
+      "actor": "Who",
+      "target": "Item",
+      "result": "Result",
+      "run": "Run"
+    },
+    "categories": {
+      "account": "Account and sign-in",
+      "configuration": "Configuration",
+      "run": "Run",
+      "tool_call": "Tool call",
+      "approval": "Approval",
+      "write": "Write"
+    },
+    "results": {
+      "ok": "Succeeded",
+      "error": "Failed",
+      "denied": "Refused",
+      "unknown": "Unknown"
+    },
+    "as": "as {name}",
+    "none": "None",
+    "search": "Search",
+    "failed": "Search failed",
+    "invalid": "Check the filters. Times are written like 2027-01-31T00:00:00Z.",
+    "empty": "No records match",
+    "count": "{count} records shown",
+    "older": "Load older records",
+    "download": "Download shown records"
   }
 }
