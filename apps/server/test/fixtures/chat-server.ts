@@ -40,6 +40,14 @@ const scripted = ScriptedModel.create([
   { text: "Second child done." },
   { text: "Note written." },
 ]).model
+const suggestion = {
+  name: "Returns helper",
+  description: "Answers questions about returns",
+  prompt: "Help customers with returns.",
+  tools: ["list_files"],
+  knowledgeBases: [],
+  cases: [{ name: "Refund window", task: "How long do I have?", rubric: "", contains: "30", document: "", tool: "" }],
+}
 const now = new Date().toISOString()
 const identity = IdentityStore.memory()
 const adminID = Id.create("user")
@@ -79,6 +87,19 @@ const app = await Server.compose(config, {
   model: {
     id: scripted.id,
     async generate(request) {
+      // Studio's builder test drafts an agent from a description, apart from the scripted runs.
+      if (request.outputSchema?.name === "agent_suggestion")
+        return {
+          message: { role: "assistant", content: JSON.stringify(suggestion) },
+          finishReason: "stop",
+          usage: { input: 1, output: 1, total: 2 },
+        }
+      if (request.messages.some((message) => message.content?.toString().includes(suggestion.prompt)))
+        return {
+          message: { role: "assistant", content: "You have 30 days." },
+          finishReason: "stop",
+          usage: { input: 1, output: 1, total: 2 },
+        }
       const response = await scripted.generate(request)
       for (const call of response.message.toolCalls ?? []) if (call.name === "task") call.id = "reused_task_id"
       return response
@@ -145,6 +166,17 @@ if (origin) {
     createdAt: now,
     updatedAt: now,
   })
+  // A builder shares the files toolbox's tools, and picks a model provider when drafting.
+  await app.builder.toolboxes.maintainers(
+    filesToolbox.detail.id,
+    { maintainers: [adminID as never], visibility: "org" },
+    actor,
+  )
+  const provider = await app.builder.providers.create(
+    { name: "fixture", models: ["fixture-model"], apiKey: "not-a-real-key" },
+    actor,
+  )
+  if (!("provider" in provider)) throw new Error(`The fixture provider was not created: ${JSON.stringify(provider)}`)
   const current = app.builder.settings.get()
   const saved = await app.builder.settings.update({ ...current, workspaces: { enforce: true } }, actor)
   if ("errors" in saved || "conflict" in saved) throw new Error("The fixture could not turn on workspace isolation")

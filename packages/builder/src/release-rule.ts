@@ -13,6 +13,8 @@ import { ReleaseApproval } from "./release-approval"
 
 export interface Input {
   mode: () => "observe" | "enforce"
+  /** Whether workspace isolation is on, which is what lets people who are not admins build. */
+  isolated: () => boolean
   store: Pick<AgentStore.Store, "editors" | "recordEditor">
   definitions: Awaited<ReturnType<typeof Definitions.agents>>
   record: (agentID: string) => AgentRecord.Info | undefined
@@ -39,10 +41,26 @@ export function create(deps: Input) {
   const versionOf = (agentID: string, version: number) =>
     agentVersionRecords.get(agentID)?.find((entry) => entry.version === version)
 
+  /** Someone who builds on a workspace role rather than as an admin. Their work never goes live on their say alone. */
+  const builder = (actor: Auth.Actor) => deps.isolated() && !Access.isAdmin(actor)
+
+  /** True when this version may serve only once another person has approved it. */
+  const needsApproval = (agentID: string, governance: ReleaseApproval.Governance | undefined) =>
+    held(agentID) || (shared(agentID) && governance?.secondPerson === true)
+
   function runnable(agentID: string, version: number) {
-    if (!held(agentID)) return true
     const record = versionOf(agentID, version)
+    if (!needsApproval(agentID, record?.governance)) return true
     return !!record?.release && ReleaseApproval.approved(record.governance)
+  }
+
+  /** Why a builder may not make a version they worked on live: nobody else has approved it. */
+  function ownWorkRefusal(agentID: string, version: number, actor: Auth.Actor): string | undefined {
+    const record = versionOf(agentID, version)
+    if (!record || !shared(agentID) || !builder(actor) || ReleaseApproval.approved(record.governance)) return undefined
+    return contributorsOf(record).includes(actor.id)
+      ? `You built version ${version}, so another person has to approve it before it can be live.`
+      : undefined
   }
 
   /** Why a run may not use this definition. Drafts are answered by who is asking, in admission. */
@@ -113,7 +131,7 @@ export function create(deps: Input) {
     hash: string | null,
     contributors: string[],
   ) {
-    if (!enforced() || !contributors.includes(actor.id)) return
+    if ((!enforced() && !builder(actor)) || !contributors.includes(actor.id)) return
     await deps.recordConfig(type, actor.id, target, version, hash, contributors)
     throw new Access.ForbiddenError(ReleaseApproval.CONTRIBUTOR_REFUSAL)
   }
@@ -129,6 +147,9 @@ export function create(deps: Input) {
     enforced,
     shared,
     held,
+    builder,
+    needsApproval,
+    ownWorkRefusal,
     runnable,
     refusal,
     treeRefusal,

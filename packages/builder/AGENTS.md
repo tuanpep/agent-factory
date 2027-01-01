@@ -66,6 +66,9 @@ live registry, and wires the engine to it. Any save or settings update recompile
 - `provider-switch.ts` owns the approved provider switch: what may be enabled (writes only, so a later revocation never
   stops an agent from compiling), the pinned alternatives and the checks made again before each call of one. Current
   settings can only take away what a release pinned.
+- `release-rule.ts` decides what may serve without a second person: every shared version under `governance.mode:
+enforce`, and in any mode whatever a builder publishes while workspace isolation is on (`governance.secondPerson`).
+  A builder never approves or releases a version they contributed to.
 - `release-gate.ts` judges release comparisons; `agent-releases.ts`'s `promoteAgent` is the only place a release policy is
   enforced, and any new path that moves an agent label goes through it or skips guarded labels (as publish does). Label
   movements are appended by the agent store's `promote` in the same write.

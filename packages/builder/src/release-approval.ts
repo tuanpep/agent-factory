@@ -18,6 +18,8 @@ export interface Governance {
   incomplete?: boolean
   /** The toolbox draft this published version holds, so later drafts start a new list of contributors. */
   covers?: number
+  /** A builder published it while workspace isolation was on, so it goes live only on another person's approval. */
+  secondPerson?: boolean
   approval?: Decision
   rejection?: Decision
 }

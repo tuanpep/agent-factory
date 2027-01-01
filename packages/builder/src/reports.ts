@@ -33,6 +33,7 @@ export interface Input {
     version: number,
   ) => { spec: AgentSpecContract.Info; release?: ReleaseContract.Info } | undefined
   scoring: Pick<ReturnType<typeof Scores.create>, "scores" | "evaluations">
+  toolboxName: (toolboxID: string) => string | undefined
   runSecretValues: Parameters<typeof RunAudit.read>[0]["secrets"]
 }
 
@@ -114,6 +115,7 @@ export function create(deps: Input) {
             const spec = version === undefined ? deps.spec(agentID) : deps.versionRecordOfAgent(agentID, version)?.spec
             return Inputs.formFields(spec?.io?.input?.schema).map((field) => field.name)
           },
+          toolboxName: deps.toolboxName,
           scores: (id) => deps.scoring.scores.listByRun(id),
           evaluations: (id) => deps.scoring.evaluations.listByRun(id),
           secrets: deps.runSecretValues,

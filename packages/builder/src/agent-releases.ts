@@ -173,13 +173,18 @@ export function create(deps: Input) {
       release: Pick<ReleaseContract.Info, "digest" | "manifest">
       /** Who built the version, and its approval when publishing is the decision. Unset: the draft's editors. */
       governance?: ReleaseApproval.Governance
+      /** Who asked for the publish. Unset for the platform itself. */
+      actor?: Auth.Actor
     },
   ): Promise<{ ok: true; record: AgentStore.VersionRecord } | { ok: false; cause: unknown }> {
-    const governance =
+    const built =
       meta.governance ??
       (await releaseRule.contributorsOfDraft(spec.id, meta.expectedRevision ?? specRevisions.get(spec.id), meta.author))
-    // Publishing is not an approval, so for a shared agent under enforcement it never makes a version live by itself.
-    const wanted = meta.promote && (!releaseRule.held(spec.id) || ReleaseApproval.approved(governance))
+    const governance = meta.actor && releaseRule.builder(meta.actor) ? { ...built, secondPerson: true } : built
+    // Publishing is not an approval: under enforcement, and for anything a builder publishes, a second person decides
+    // before a shared agent's version is live.
+    const wanted =
+      meta.promote && (!releaseRule.needsApproval(spec.id, governance) || ReleaseApproval.approved(governance))
     let record: AgentStore.VersionRecord
     try {
       record = await deps.store.publish(spec.id, {
@@ -269,6 +274,7 @@ export function create(deps: Input) {
     const published = await publishVersionFor(spec, {
       changelog: input.changelog ?? null,
       author: actor?.id ?? "system",
+      ...(actor ? { actor } : {}),
       expectedRevision: input.expectedDraftRevision ?? specRevisions.get(id),
       promote: autoPromote(),
       release: frozen.release,
@@ -305,7 +311,11 @@ export function create(deps: Input) {
         ],
       }
     const routes = (input.weight ?? agentRouting.get(id)?.[label] ?? 0) > 0
-    const blocked = label === "production" || routes ? releaseRule.refusal(id, versionTarget(target)) : undefined
+    const blocked =
+      label === "production" || routes
+        ? (releaseRule.refusal(id, versionTarget(target)) ??
+          (actor ? releaseRule.ownWorkRefusal(id, target.version, actor) : undefined))
+        : undefined
     if (blocked) return { errors: [{ path: ["version"], message: blocked }] }
     const current = agentLabels.get(id)?.[label]
     const gate = await releaseGate(id, label, input, target, policy, actor)
@@ -667,6 +677,7 @@ export function create(deps: Input) {
       author: record.author,
       createdAt: record.createdAt,
       release: releaseSummary(record.release),
+      ...(releaseRule.runnable(record.agentID, record.version) ? {} : { awaitingApproval: true as const }),
     }
   }
 

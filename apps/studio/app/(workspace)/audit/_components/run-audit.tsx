@@ -163,6 +163,19 @@ export function RunAuditView({ node, review, delegated }: Props) {
                 render: (row) => <Code>{row.tool}</Code>,
               },
               {
+                key: "grant",
+                header: t("columns.why"),
+                render: (row) =>
+                  row.grant?.source === "toolbox"
+                    ? t("why.toolbox", {
+                        name: row.grant.toolbox ?? row.grant.toolboxID ?? "",
+                        version: row.grant.version ?? 0,
+                      })
+                    : row.grant
+                      ? t("why.platform")
+                      : "—",
+              },
+              {
                 key: "state",
                 header: t("columns.state"),
                 render: (row) => t(`actionStates.${row.state}`),

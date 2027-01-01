@@ -136,6 +136,7 @@ export interface Input {
       expectedRevision?: number
       promote: boolean
       release: Pick<ReleaseContract.Info, "digest" | "manifest">
+      actor?: Auth.Actor
     },
   ) => Promise<{ ok: true; record: AgentStore.VersionRecord } | { ok: false; cause: unknown }>
   reloadAgentReleases: (agentID: string) => Promise<void>
@@ -485,6 +486,7 @@ export function create(deps: Input) {
       const published = await publishVersionFor(entry.value, {
         changelog: changelog ?? null,
         author: actor?.id ?? "system",
+        ...(actor ? { actor } : {}),
         expectedRevision: entry.revision,
         promote: autoPromote(),
         release: frozen.release,
